@@ -1,0 +1,131 @@
+package dev.lifestyle.identity;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.net.InetSocketAddress;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.interfaces.RSAPrivateKey;
+import java.security.interfaces.RSAPublicKey;
+import java.time.Instant;
+import java.util.Date;
+import java.util.UUID;
+
+import com.jayway.jsonpath.JsonPath;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+
+/** Real RS256 tokens against the real validator: issuer, audience and expiry are checked, not mocked. */
+@SpringBootTest
+@AutoConfigureMockMvc
+@Import(TestcontainersConfiguration.class)
+class MeEndpointTest {
+
+	static final String ISSUER = "http://auth.test/application/o/platform-web/";
+	static final String AUDIENCE = "platform-web";
+	static final KeyPair KEYS = rsaKeys();
+
+	@DynamicPropertySource
+	static void jwt(DynamicPropertyRegistry registry) throws Exception {
+		// Same properties as the Deployment: keys fetched from a JWKS URL, issuer and audience checked.
+		byte[] jwks = new JWKSet(new RSAKey.Builder((RSAPublicKey) KEYS.getPublic()).keyID("test").build()).toString().getBytes();
+		HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+		server.createContext("/jwks", exchange -> {
+			exchange.sendResponseHeaders(200, jwks.length);
+			exchange.getResponseBody().write(jwks);
+			exchange.close();
+		});
+		server.start();
+		registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri", () -> "http://127.0.0.1:" + server.getAddress().getPort() + "/jwks");
+		registry.add("spring.security.oauth2.resourceserver.jwt.issuer-uri", () -> ISSUER);
+		registry.add("spring.security.oauth2.resourceserver.jwt.audiences", () -> AUDIENCE);
+	}
+
+	@Autowired
+	MockMvc mvc;
+
+	@Test
+	void firstCallCreatesTheIdentityAndLaterCallsReturnTheSameOne() throws Exception {
+		String token = token(ISSUER, AUDIENCE, uniqueSubject(), Instant.now().plusSeconds(60));
+		String first = mvc.perform(get("/me").header("Authorization", "Bearer " + token))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.displayName").value("Alex"))
+			.andExpect(jsonPath("$.status").value("ACTIVE"))
+			.andReturn().getResponse().getContentAsString();
+		String second = mvc.perform(get("/me").header("Authorization", "Bearer " + token))
+			.andExpect(status().isOk())
+			.andReturn().getResponse().getContentAsString();
+		assertThat((String) JsonPath.read(second, "$.identityId")).isEqualTo(JsonPath.read(first, "$.identityId"));
+	}
+
+	@Test
+	void rejectsMissingWrongAndExpiredTokens() throws Exception {
+		Instant later = Instant.now().plusSeconds(60);
+		mvc.perform(get("/me")).andExpect(status().isUnauthorized());
+		for (String bad : new String[] {
+				token("http://evil.test/", AUDIENCE, uniqueSubject(), later),
+				token(ISSUER, "another-client", uniqueSubject(), later),
+				token(ISSUER, AUDIENCE, uniqueSubject(), Instant.now().minusSeconds(120)),
+				idToken() }) {
+			mvc.perform(get("/me").header("Authorization", "Bearer " + bad)).andExpect(status().isUnauthorized());
+		}
+	}
+
+	@Test
+	void healthNeedsNoToken() throws Exception {
+		mvc.perform(get("/actuator/health/readiness")).andExpect(status().isOk());
+	}
+
+	static String uniqueSubject() {
+		return UUID.randomUUID().toString();
+	}
+
+	static String token(String issuer, String audience, String subject, Instant expires) throws Exception {
+		return sign(claims(issuer, audience, subject, expires).claim("scope", "openid profile email").build());
+	}
+
+	/** Same issuer, audience and key as an access token, but no `scope` — what Authentik's ID token looks like. */
+	static String idToken() throws Exception {
+		return sign(claims(ISSUER, AUDIENCE, uniqueSubject(), Instant.now().plusSeconds(60)).build());
+	}
+
+	static JWTClaimsSet.Builder claims(String issuer, String audience, String subject, Instant expires) {
+		return new JWTClaimsSet.Builder().issuer(issuer).audience(audience).subject(subject)
+			.claim("name", "Alex").issueTime(new Date()).expirationTime(Date.from(expires));
+	}
+
+	static String sign(JWTClaimsSet claims) throws Exception {
+		var jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.RS256).keyID("test").build(), claims);
+		jwt.sign(new RSASSASigner((RSAPrivateKey) KEYS.getPrivate()));
+		return jwt.serialize();
+	}
+
+	static KeyPair rsaKeys() {
+		try {
+			KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+			generator.initialize(2048);
+			return generator.generateKeyPair();
+		}
+		catch (Exception e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+}
