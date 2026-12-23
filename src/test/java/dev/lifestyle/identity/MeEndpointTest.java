@@ -28,6 +28,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -61,6 +62,9 @@ class MeEndpointTest {
 	@Autowired
 	MockMvc mvc;
 
+	@Autowired
+	JdbcClient db;
+
 	@Test
 	void firstCallCreatesTheIdentityAndLaterCallsReturnTheSameOne() throws Exception {
 		String token = token(ISSUER, AUDIENCE, uniqueSubject(), Instant.now().plusSeconds(60));
@@ -86,6 +90,24 @@ class MeEndpointTest {
 				idToken() }) {
 			mvc.perform(get("/me").header("Authorization", "Bearer " + bad)).andExpect(status().isUnauthorized());
 		}
+	}
+
+	@Test
+	void newPeopleGetSixMonthsAndOnlyTheOwnerSeesEveryone() throws Exception {
+		String person = token(ISSUER, AUDIENCE, uniqueSubject(), Instant.now().plusSeconds(60));
+		mvc.perform(get("/me").header("Authorization", "Bearer " + person))
+			.andExpect(jsonPath("$.owner").value(false))
+			.andExpect(jsonPath("$.accessUntil").isNotEmpty());
+		mvc.perform(get("/people").header("Authorization", "Bearer " + person)).andExpect(status().isForbidden());
+
+		String owner = token(ISSUER, AUDIENCE, uniqueSubject(), Instant.now().plusSeconds(60));
+		String id = JsonPath.read(mvc.perform(get("/me").header("Authorization", "Bearer " + owner)).andReturn().getResponse().getContentAsString(), "$.identityId");
+		db.sql("UPDATE platform_identity SET is_owner = false, access_until = now() + interval '1 year' WHERE is_owner").update();
+		db.sql("UPDATE platform_identity SET is_owner = true, access_until = NULL WHERE identity_id = ?::uuid").param(id).update();
+		mvc.perform(get("/people").header("Authorization", "Bearer " + owner))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$[0].owner").value(true))
+			.andExpect(jsonPath("$[0].subject").doesNotExist());
 	}
 
 	@Test

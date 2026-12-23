@@ -19,6 +19,10 @@ class MeController {
 
 	@GetMapping("/me")
 	PlatformIdentities.PlatformIdentity me(@AuthenticationPrincipal Jwt jwt) {
+		return identity(identities, jwt);
+	}
+
+	static PlatformIdentities.PlatformIdentity identity(PlatformIdentities identities, Jwt jwt) {
 		String name = jwt.hasClaim("name") ? jwt.getClaimAsString("name") : jwt.getClaimAsString("preferred_username");
 		return identities.resolve(PROVIDER, jwt.getSubject(), name);
 	}

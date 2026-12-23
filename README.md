@@ -43,16 +43,20 @@ SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_AUDIENCES=platform-web \
 
 ## 7. Configuration contract
 
-Environment only (Spring relaxed binding): `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`, `SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI`, `..._JWK_SET_URI`, `..._AUDIENCES`. No secrets in the repository or the image; cluster values come from `platform-infrastructure`.
+Environment only (Spring relaxed binding): `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`, `SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI`, `..._JWK_SET_URI`, `..._AUDIENCES`; `AUTHENTIK_URL` + `AUTHENTIK_TOKEN` (service account that may only view, change and delete users); optional `TELEGRAM_BOT_TOKEN` + `TELEGRAM_OWNER_CHAT_ID` (owner reminders; without them there are none, blocking still runs). No secrets in the repository or the image; cluster values come from `platform-infrastructure`.
 
 ## 8. Main system boundaries and owned interfaces
 
 | Endpoint | Auth | Answer |
 |---|---|---|
-| `GET /me` | Bearer JWT (Authentik) | `{identityId, displayName, status}`; creates the identity on first call |
+| `GET /me` | Bearer JWT (Authentik) | `{identityId, displayName, status, accessUntil, owner}`; creates the identity on first call with 6 months of access |
+| `GET /people` | owner only | everyone with their end date (no Authentik ids) |
+| `POST /people/{id}/extend` | owner only | 6 more months from the later of today and the end date; unblocks |
+| `POST /people/{id}/block` | owner only | blocks sign-in in Authentik; data kept |
+| `DELETE /people/{id}` | owner only | deletes the person in Authentik and all their data here |
 | `GET /actuator/health/{liveness,readiness}` | none | probes |
 
-Reached only through `api-gateway` (`/api/identity/**`). Owns the `identity` database (Flyway migrations in `src/main/resources/db/migration`).
+Reached only through `api-gateway` (`/api/identity/**`). Hourly access sweep: reminders to the owner in Telegram at 30/14/7/3/1 days before the end and daily during 7 days of grace, then the person is blocked in Authentik. The Telegram bot uses long polling (outbound only) and acts only on taps from the owner's chat. Owns the `identity` database (Flyway migrations in `src/main/resources/db/migration`).
 
 ## 9. Relevant architecture / ADR documentation
 
@@ -67,5 +71,12 @@ CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) tests, builds, scans
 `platform-infrastructure/docs/runbooks/`. Readiness: `GET /actuator/health/readiness`.
 
 ## 12. Known repository-specific standards and deviations
+
+There is exactly one owner (`is_owner`, no end date), set by hand once per environment:
+
+```sql
+-- after the owner has signed in once
+UPDATE platform_identity SET is_owner = true, access_until = NULL WHERE display_name = '<owner name>';
+```
 
 Display name is copied from the token once, at creation; later changes in Authentik are not synced (`ChangeDisplayName` comes with the account page). This repository is public: no internal hostnames, IPs or secrets.
