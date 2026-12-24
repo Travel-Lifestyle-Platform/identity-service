@@ -55,6 +55,13 @@ class PeopleController {
 		return ResponseEntity.noContent().build();
 	}
 
+	@PostMapping("/{id}/unblock")
+	ResponseEntity<Void> unblock(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
+		requireOwner(jwt);
+		access.unblock(id);
+		return ResponseEntity.noContent().build();
+	}
+
 	@DeleteMapping("/{id}")
 	ResponseEntity<Void> delete(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
 		requireOwner(jwt);
@@ -65,6 +72,11 @@ class PeopleController {
 	@ExceptionHandler(AccessLifecycle.UnknownPerson.class)
 	@ResponseStatus(HttpStatus.NOT_FOUND)
 	void unknown() {
+	}
+
+	@ExceptionHandler(AccessLifecycle.EndPassed.class)
+	@ResponseStatus(HttpStatus.CONFLICT)
+	void endPassed() {
 	}
 
 	private void requireOwner(Jwt jwt) {

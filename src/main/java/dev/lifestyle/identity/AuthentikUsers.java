@@ -20,7 +20,8 @@ class AuthentikUsers {
 
 	// Token of the `identity-service` service account: view/change/delete users only (blueprint in platform-infrastructure).
 	AuthentikUsers(@Value("${authentik.url}") String url, @Value("${authentik.token}") String token) {
-		this.http = RestClient.builder().baseUrl(url).defaultHeader("Authorization", "Bearer " + token).build();
+		// Buffered = Content-Length instead of chunked: Authentik ignores a chunked PATCH body and still answers 200.
+		this.http = RestClient.builder().baseUrl(url).defaultHeader("Authorization", "Bearer " + token).bufferContent((uri, method) -> true).build();
 	}
 
 	void setActive(String subject, boolean active) {

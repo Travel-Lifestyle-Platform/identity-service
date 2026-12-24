@@ -71,6 +71,10 @@ class PlatformIdentities {
 		db.sql("UPDATE platform_identity SET status = 'SUSPENDED' WHERE identity_id = ? AND NOT is_owner").param(identityId).update();
 	}
 
+	void unblock(UUID identityId) {
+		db.sql("UPDATE platform_identity SET status = 'ACTIVE' WHERE identity_id = ? AND NOT is_owner").param(identityId).update();
+	}
+
 	void reminded(UUID identityId, int daysLeft) {
 		db.sql("UPDATE platform_identity SET reminded_at_days = ? WHERE identity_id = ?").params(daysLeft, identityId).update();
 	}

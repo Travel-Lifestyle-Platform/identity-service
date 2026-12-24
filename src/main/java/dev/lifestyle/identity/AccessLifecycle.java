@@ -44,6 +44,16 @@ class AccessLifecycle {
 		identities.suspend(identityId);
 	}
 
+	/** Only while the end is still ahead; after it, the sweep would block again, so the owner extends instead. */
+	void unblock(UUID identityId) {
+		var person = identities.person(identityId).filter(p -> !p.owner()).orElseThrow(UnknownPerson::new);
+		if (!person.accessUntil().toInstant().isAfter(clock.instant())) {
+			throw new EndPassed();
+		}
+		authentik.setActive(person.subject(), true);
+		identities.unblock(identityId);
+	}
+
 	void delete(UUID identityId) {
 		var person = identities.person(identityId).filter(p -> !p.owner()).orElseThrow(UnknownPerson::new);
 		authentik.delete(person.subject());
@@ -81,6 +91,10 @@ class AccessLifecycle {
 	}
 
 	static class UnknownPerson extends RuntimeException {
+
+	}
+
+	static class EndPassed extends RuntimeException {
 
 	}
 

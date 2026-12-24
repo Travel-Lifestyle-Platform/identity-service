@@ -1,6 +1,7 @@
 package dev.lifestyle.identity;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -160,6 +161,28 @@ class AccessLifecycleTest {
 		assertThat(after.accessUntil().toInstant()).isEqualTo(OffsetDateTime.ofInstant(TestClock.now, ZoneOffset.UTC).plusMonths(6).toInstant());
 		assertThat(after.remindedAtDays()).isNull();
 		assertThat(CALLS).anyMatch(c -> c.startsWith("PATCH /api/v3/core/users/42/") && c.contains("\"is_active\":true"));
+	}
+
+	@Test
+	void unblockKeepsTheEndWhileItIsAhead() {
+		UUID mom = person("Mom", TestClock.now.plus(Duration.ofDays(20)));
+		access.block(mom);
+		var end = identities.person(mom).orElseThrow().accessUntil();
+
+		access.unblock(mom);
+		var after = identities.person(mom).orElseThrow();
+		assertThat(after.status()).isEqualTo("ACTIVE");
+		assertThat(after.accessUntil()).isEqualTo(end);
+		assertThat(CALLS).last().asString().startsWith("PATCH /api/v3/core/users/42/").contains("\"is_active\":true");
+	}
+
+	@Test
+	void unblockAfterTheEndIsRefused() {
+		UUID mom = person("Mom", TestClock.now.minus(Duration.ofDays(1)));
+		access.block(mom);
+
+		assertThatThrownBy(() -> access.unblock(mom)).isInstanceOf(AccessLifecycle.EndPassed.class);
+		assertThat(status(mom)).isEqualTo("SUSPENDED");
 	}
 
 	@Test
