@@ -47,6 +47,7 @@ class AccessLifecycleTest {
 		server.start();
 		String base = "http://127.0.0.1:" + server.getAddress().getPort();
 		registry.add("authentik.url", () -> base);
+		registry.add("food.url", () -> base);
 		registry.add("telegram.api-url", () -> base);
 		registry.add("telegram.bot-token", () -> "TEST");
 		registry.add("telegram.owner-chat-id", () -> OWNER_CHAT);
@@ -197,6 +198,7 @@ class AccessLifecycleTest {
 		assertThat(identities.person(mom)).isEmpty();
 		assertThat(db.sql("SELECT count(*) FROM authentication_method WHERE identity_id = ?").param(mom).query(Integer.class).single()).isZero();
 		assertThat(CALLS).anyMatch(c -> c.startsWith("DELETE /api/v3/core/users/42/"));
+		assertThat(CALLS).anyMatch(c -> c.startsWith("DELETE /internal/identities/" + mom));
 	}
 
 	UUID person(String name, Instant accessUntil) {

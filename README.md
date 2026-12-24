@@ -43,17 +43,17 @@ SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_AUDIENCES=platform-web \
 
 ## 7. Configuration contract
 
-Environment only (Spring relaxed binding): `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`, `SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI`, `..._JWK_SET_URI`, `..._AUDIENCES`; `AUTHENTIK_URL` + `AUTHENTIK_TOKEN` (service account that may only view, change and delete users); optional `TELEGRAM_BOT_TOKEN` + `TELEGRAM_OWNER_CHAT_ID` (owner reminders; without them there are none, blocking still runs). No secrets in the repository or the image; cluster values come from `platform-infrastructure`.
+Environment only (Spring relaxed binding): `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`, `SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_ISSUER_URI`, `..._JWK_SET_URI`, `..._AUDIENCES`; `AUTHENTIK_URL` + `AUTHENTIK_TOKEN` (service account that may only view, change and delete users); optional `TELEGRAM_BOT_TOKEN` + `TELEGRAM_OWNER_CHAT_ID` (owner reminders; without them there are none, blocking still runs); `FOOD_SERVICE_URL` + `FOOD_INTERNAL_KEY` ("Delete with data" also deletes food-service data; unset = no food-service). No secrets in the repository or the image; cluster values come from `platform-infrastructure`.
 
 ## 8. Main system boundaries and owned interfaces
 
 | Endpoint | Auth | Answer |
 |---|---|---|
-| `GET /me` | Bearer JWT (Authentik) | `{identityId, displayName, status, accessUntil, owner}`; creates the identity on first call with 6 months of access |
+| `GET /me` | Bearer JWT (Authentik) | `{identityId, displayName, status, accessUntil, owner}`; creates the identity on first call with 6 months of access, only if the Authentik user exists and is active; 403 for a blocked (`SUSPENDED`) person although their token is still valid (TC-L11) |
 | `GET /people` | owner only | everyone with their end date (no Authentik ids) |
 | `POST /people/{id}/extend` | owner only | 6 more months from the later of today and the end date; unblocks |
 | `POST /people/{id}/block` | owner only | blocks sign-in in Authentik; data kept |
-| `DELETE /people/{id}` | owner only | deletes the person in Authentik and all their data here |
+| `DELETE /people/{id}` | owner only | deletes the person in Authentik, their food-service data (`DELETE /internal/identities/{id}` with the internal key) and all their data here |
 | `GET /actuator/health/{liveness,readiness}` | none | probes |
 
 Reached only through `api-gateway` (`/api/identity/**`). Hourly access sweep: reminders to the owner in Telegram at 30/14/7/3/1 days before the end and daily during 7 days of grace, then the person is blocked in Authentik. The Telegram bot uses long polling (outbound only) and acts only on taps from the owner's chat. Owns the `identity` database (Flyway migrations in `src/main/resources/db/migration`).

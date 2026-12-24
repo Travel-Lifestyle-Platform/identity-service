@@ -19,12 +19,14 @@ class AccessLifecycle {
 
 	private final PlatformIdentities identities;
 	private final AuthentikUsers authentik;
+	private final ProductData products;
 	private final ObjectProvider<OwnerNotifier> notifier;
 	private final Clock clock;
 
-	AccessLifecycle(PlatformIdentities identities, AuthentikUsers authentik, ObjectProvider<OwnerNotifier> notifier, Clock clock) {
+	AccessLifecycle(PlatformIdentities identities, AuthentikUsers authentik, ProductData products, ObjectProvider<OwnerNotifier> notifier, Clock clock) {
 		this.identities = identities;
 		this.authentik = authentik;
+		this.products = products;
 		this.notifier = notifier;
 		this.clock = clock;
 	}
@@ -54,9 +56,11 @@ class AccessLifecycle {
 		identities.unblock(identityId);
 	}
 
+	/** Identity last: if a product service fails, the person is still listed and the owner simply deletes again. */
 	void delete(UUID identityId) {
 		var person = identities.person(identityId).filter(p -> !p.owner()).orElseThrow(UnknownPerson::new);
 		authentik.delete(person.subject());
+		products.delete(identityId);
 		identities.delete(identityId);
 	}
 
