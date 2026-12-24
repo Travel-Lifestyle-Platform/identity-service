@@ -28,10 +28,12 @@ class PeopleController {
 
 	private final PlatformIdentities identities;
 	private final AccessLifecycle access;
+	private final AuthentikUsers authentik;
 
-	PeopleController(PlatformIdentities identities, AccessLifecycle access) {
+	PeopleController(PlatformIdentities identities, AccessLifecycle access, AuthentikUsers authentik) {
 		this.identities = identities;
 		this.access = access;
+		this.authentik = authentik;
 	}
 
 	@GetMapping
@@ -80,7 +82,7 @@ class PeopleController {
 	}
 
 	private void requireOwner(Jwt jwt) {
-		if (!MeController.identity(identities, jwt).owner()) {
+		if (!MeController.identity(identities, authentik, jwt).owner()) {
 			throw new ResponseStatusException(HttpStatus.FORBIDDEN);
 		}
 	}

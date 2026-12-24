@@ -12,7 +12,9 @@ import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
 import java.time.Instant;
 import java.util.Date;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 import com.jayway.jsonpath.JsonPath;
 import com.nimbusds.jose.jwk.JWKSet;
@@ -42,6 +44,9 @@ class MeEndpointTest {
 	static final String ISSUER = "http://auth.test/application/o/platform-web/";
 	static final String AUDIENCE = "platform-web";
 	static final KeyPair KEYS = rsaKeys();
+	// Authentik stand-in: every subject is an active user unless listed here.
+	static final Set<String> INACTIVE = ConcurrentHashMap.newKeySet();
+	static final Set<String> DELETED = ConcurrentHashMap.newKeySet();
 
 	@DynamicPropertySource
 	static void jwt(DynamicPropertyRegistry registry) throws Exception {
@@ -53,7 +58,17 @@ class MeEndpointTest {
 			exchange.getResponseBody().write(jwks);
 			exchange.close();
 		});
+		server.createContext("/api/v3/core/users/", exchange -> {
+			String uuid = exchange.getRequestURI().getQuery().substring("uuid=".length());
+			byte[] body = (DELETED.contains(uuid) ? "{\"results\":[]}"
+					: "{\"results\":[{\"pk\":1,\"is_active\":" + !INACTIVE.contains(uuid) + "}]}").getBytes();
+			exchange.getResponseHeaders().add("Content-Type", "application/json");
+			exchange.sendResponseHeaders(200, body.length);
+			exchange.getResponseBody().write(body);
+			exchange.close();
+		});
 		server.start();
+		registry.add("authentik.url", () -> "http://127.0.0.1:" + server.getAddress().getPort());
 		registry.add("spring.security.oauth2.resourceserver.jwt.jwk-set-uri", () -> "http://127.0.0.1:" + server.getAddress().getPort() + "/jwks");
 		registry.add("spring.security.oauth2.resourceserver.jwt.issuer-uri", () -> ISSUER);
 		registry.add("spring.security.oauth2.resourceserver.jwt.audiences", () -> AUDIENCE);
@@ -108,6 +123,29 @@ class MeEndpointTest {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$[0].owner").value(true))
 			.andExpect(jsonPath("$[0].subject").doesNotExist());
+	}
+
+	@Test
+	void aBlockedPersonIsRefusedAtOnceAlthoughTheTokenIsStillValid() throws Exception {
+		String subject = uniqueSubject();
+		String token = token(ISSUER, AUDIENCE, subject, Instant.now().plusSeconds(3600));
+		String id = JsonPath.read(mvc.perform(get("/me").header("Authorization", "Bearer " + token)).andReturn().getResponse().getContentAsString(), "$.identityId");
+		db.sql("UPDATE platform_identity SET status = 'SUSPENDED' WHERE identity_id = ?::uuid").param(id).update();
+		mvc.perform(get("/me").header("Authorization", "Bearer " + token)).andExpect(status().isForbidden());
+		mvc.perform(get("/people").header("Authorization", "Bearer " + token)).andExpect(status().isForbidden());
+	}
+
+	@Test
+	void aTokenOfADeletedOrInactiveAuthentikUserCreatesNoIdentity() throws Exception {
+		String deleted = uniqueSubject();
+		String inactive = uniqueSubject();
+		DELETED.add(deleted);
+		INACTIVE.add(inactive);
+		for (String subject : new String[] { deleted, inactive }) {
+			mvc.perform(get("/me").header("Authorization", "Bearer " + token(ISSUER, AUDIENCE, subject, Instant.now().plusSeconds(60))))
+				.andExpect(status().isForbidden());
+			assertThat(db.sql("SELECT count(*) FROM authentication_method WHERE subject = ?").param(subject).query(Integer.class).single()).isZero();
+		}
 	}
 
 	@Test

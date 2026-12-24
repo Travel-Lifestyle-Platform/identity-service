@@ -32,17 +32,26 @@ class AuthentikUsers {
 		pk(subject).ifPresent(pk -> http.delete().uri("/api/v3/core/users/{pk}/", pk).retrieve().toBodilessEntity());
 	}
 
-	// The OIDC provider issues the user's UUID as `sub` (sub_mode user_uuid), which the API can filter on.
+	/** The person still exists in Authentik and may sign in: a token alone must not create an identity (TC-L11). */
+	boolean isActive(String subject) {
+		return user(subject).map(u -> u.path("is_active").asBoolean(false)).orElse(false);
+	}
+
 	private Optional<Long> pk(String subject) {
+		Optional<Long> pk = user(subject).map(u -> u.path("pk").asLong());
+		if (pk.isEmpty()) {
+			log.warn("No Authentik user for identity subject; nothing to change");
+		}
+		return pk;
+	}
+
+	// The OIDC provider issues the user's UUID as `sub` (sub_mode user_uuid), which the API can filter on.
+	private Optional<JsonNode> user(String subject) {
 		if (subject == null) {
 			return Optional.empty();
 		}
 		JsonNode results = http.get().uri("/api/v3/core/users/?uuid={uuid}", subject).retrieve().body(JsonNode.class).path("results");
-		if (results.isEmpty()) {
-			log.warn("No Authentik user for identity subject; nothing to change");
-			return Optional.empty();
-		}
-		return Optional.of(results.get(0).path("pk").asLong());
+		return results.isEmpty() ? Optional.empty() : Optional.of(results.get(0));
 	}
 
 }

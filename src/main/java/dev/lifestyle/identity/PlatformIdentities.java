@@ -89,7 +89,7 @@ class PlatformIdentities {
 		});
 	}
 
-	private Optional<PlatformIdentity> find(String provider, String subject) {
+	Optional<PlatformIdentity> find(String provider, String subject) {
 		return db.sql("""
 				SELECT i.identity_id, i.display_name, i.status, i.access_until, i.is_owner AS owner
 				FROM authentication_method m JOIN platform_identity i USING (identity_id)
