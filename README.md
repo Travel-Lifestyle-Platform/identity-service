@@ -49,7 +49,7 @@ Environment only (Spring relaxed binding): `SPRING_DATASOURCE_URL`, `SPRING_DATA
 
 | Endpoint | Auth | Answer |
 |---|---|---|
-| `GET /me` | Bearer JWT (Authentik) | `{identityId, displayName, status, accessUntil, owner}`; creates the identity on first call with 6 months of access, only if the Authentik user exists and is active; 403 for a blocked (`SUSPENDED`) person although their token is still valid (TC-L11) |
+| `GET /me` | Bearer JWT (Authentik) | `{identityId, displayName, status, accessUntil, owner, email}` (email from the token, passed on, never stored — for shared trip invitations); creates the identity on first call with 6 months of access, only if the Authentik user exists and is active; 403 for a blocked (`SUSPENDED`) person although their token is still valid (TC-L11) |
 | `GET /people` | owner only | everyone with their end date (no Authentik ids) |
 | `POST /people/{id}/extend` | owner only | 6 more months from the later of today and the end date; unblocks |
 | `POST /people/{id}/block` | owner only | blocks sign-in in Authentik; data kept |

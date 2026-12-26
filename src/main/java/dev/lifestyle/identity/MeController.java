@@ -21,9 +21,16 @@ class MeController {
 		this.authentik = authentik;
 	}
 
+	/** The identity plus the email from the caller's own token: passed on, never stored here (shared trip invitations). */
+	record Me(java.util.UUID identityId, String displayName, String status, java.time.OffsetDateTime accessUntil, boolean owner,
+			String email) {
+	}
+
 	@GetMapping("/me")
-	PlatformIdentities.PlatformIdentity me(@AuthenticationPrincipal Jwt jwt) {
-		return identity(identities, authentik, jwt);
+	Me me(@AuthenticationPrincipal Jwt jwt) {
+		var i = identity(identities, authentik, jwt);
+		String email = jwt.hasClaim("email") ? jwt.getClaimAsString("email").trim().toLowerCase(java.util.Locale.ROOT) : null;
+		return new Me(i.identityId(), i.displayName(), i.status(), i.accessUntil(), i.owner(), email);
 	}
 
 	/**
