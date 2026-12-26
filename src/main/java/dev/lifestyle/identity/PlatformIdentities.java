@@ -26,8 +26,10 @@ class PlatformIdentities {
 
 	private final JdbcClient db;
 	private final TransactionTemplate tx;
+	private final Outbox outbox;
 
-	PlatformIdentities(JdbcClient db, TransactionTemplate tx) {
+	PlatformIdentities(JdbcClient db, TransactionTemplate tx, Outbox outbox) {
+		this.outbox = outbox;
 		this.db = db;
 		this.tx = tx;
 	}
@@ -79,9 +81,13 @@ class PlatformIdentities {
 		db.sql("UPDATE platform_identity SET reminded_at_days = ? WHERE identity_id = ?").params(daysLeft, identityId).update();
 	}
 
-	/** Deletes the person and everything the platform holds about them (today: identity and sign-in links). */
+	/**
+	 * Deletes the person here and announces {@code identity.deleted} in the same transaction (ADR-023): every product
+	 * service deletes its own data of that person when the event arrives.
+	 */
 	void delete(UUID identityId) {
 		tx.executeWithoutResult(status -> {
+			outbox.add("identity.deleted", 1, identityId, java.util.Map.of());
 			db.sql("DELETE FROM authentication_method WHERE identity_id = ? AND identity_id IN (SELECT identity_id FROM platform_identity WHERE NOT is_owner)")
 				.param(identityId)
 				.update();

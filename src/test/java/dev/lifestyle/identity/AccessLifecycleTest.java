@@ -19,6 +19,8 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.amqp.core.Message;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -32,7 +34,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /** The sweep and the owner's Telegram buttons against a real database, with stand-ins for Authentik and Telegram that record every call. */
-@SpringBootTest(properties = "spring.security.oauth2.resourceserver.jwt.jwk-set-uri=http://unused.test/jwks")
+@SpringBootTest(properties = { "spring.security.oauth2.resourceserver.jwt.jwk-set-uri=http://unused.test/jwks", "identity.outbox-delay=PT0.2S" })
 @Import({ TestcontainersConfiguration.class, AccessLifecycleTest.TestClock.class })
 class AccessLifecycleTest {
 
@@ -47,7 +49,6 @@ class AccessLifecycleTest {
 		server.start();
 		String base = "http://127.0.0.1:" + server.getAddress().getPort();
 		registry.add("authentik.url", () -> base);
-		registry.add("food.url", () -> base);
 		registry.add("telegram.api-url", () -> base);
 		registry.add("telegram.bot-token", () -> "TEST");
 		registry.add("telegram.owner-chat-id", () -> OWNER_CHAT);
@@ -100,6 +101,9 @@ class AccessLifecycleTest {
 
 	@Autowired
 	AccessLifecycle access;
+
+	@Autowired
+	RabbitTemplate rabbit;
 
 	@Autowired
 	PlatformIdentities identities;
@@ -198,7 +202,14 @@ class AccessLifecycleTest {
 		assertThat(identities.person(mom)).isEmpty();
 		assertThat(db.sql("SELECT count(*) FROM authentication_method WHERE identity_id = ?").param(mom).query(Integer.class).single()).isZero();
 		assertThat(CALLS).anyMatch(c -> c.startsWith("DELETE /api/v3/core/users/42/"));
-		assertThat(CALLS).anyMatch(c -> c.startsWith("DELETE /internal/identities/" + mom));
+		// The product services hear about it from the broker (ADR-023).
+		Message event = null;
+		for (int i = 0; i < 100 && (event == null || !new String(event.getBody(), StandardCharsets.UTF_8).contains(mom.toString())); i++) {
+			event = rabbit.receive(TestcontainersConfiguration.SEEN, 100);
+		}
+		assertThat(event).isNotNull();
+		assertThat(new String(event.getBody(), StandardCharsets.UTF_8)).contains("\"type\":\"identity.deleted\"").contains(mom.toString());
+		assertThat(event.getMessageProperties().getReceivedRoutingKey()).isEqualTo("identity.deleted.v1");
 	}
 
 	UUID person(String name, Instant accessUntil) {
