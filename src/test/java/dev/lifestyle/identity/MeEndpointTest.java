@@ -87,7 +87,9 @@ class MeEndpointTest {
 			.andExpect(status().isOk())
 			.andExpect(jsonPath("$.displayName").value("Alex"))
 			.andExpect(jsonPath("$.status").value("ACTIVE"))
+			.andExpect(jsonPath("$.email").value("alex@example.com"))
 			.andReturn().getResponse().getContentAsString();
+		assertThat(db.sql("SELECT count(*) FROM information_schema.columns WHERE column_name = 'email'").query(Integer.class).single()).isZero();
 		String second = mvc.perform(get("/me").header("Authorization", "Bearer " + token))
 			.andExpect(status().isOk())
 			.andReturn().getResponse().getContentAsString();
@@ -168,7 +170,7 @@ class MeEndpointTest {
 
 	static JWTClaimsSet.Builder claims(String issuer, String audience, String subject, Instant expires) {
 		return new JWTClaimsSet.Builder().issuer(issuer).audience(audience).subject(subject)
-			.claim("name", "Alex").issueTime(new Date()).expirationTime(Date.from(expires));
+			.claim("name", "Alex").claim("email", " Alex@Example.COM").issueTime(new Date()).expirationTime(Date.from(expires));
 	}
 
 	static String sign(JWTClaimsSet claims) throws Exception {
