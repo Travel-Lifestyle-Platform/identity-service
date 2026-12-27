@@ -1,0 +1,9 @@
+<configuration>
+	<!-- Console as before; plus OTLP to Loki when the cluster sets an endpoint (ADR-026). The trace id is in every line. -->
+	<include resource="org/springframework/boot/logging/logback/base.xml"/>
+	<appender name="OTEL" class="io.opentelemetry.instrumentation.logback.appender.v1_0.OpenTelemetryAppender"/>
+	<root level="INFO">
+		<appender-ref ref="CONSOLE"/>
+		<appender-ref ref="OTEL"/>
+	</root>
+</configuration>
